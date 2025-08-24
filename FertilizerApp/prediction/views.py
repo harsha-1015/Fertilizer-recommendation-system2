@@ -4,12 +4,13 @@ import random
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 import joblib
+from sklearn.preprocessing import StandardScaler
 
 # Paths for model and encoders
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-model_path = os.path.join(BASE_DIR, 'prediction', 'Management', 'Commands', 'fertilizer_model.pkl')
-encoders_path = os.path.join(BASE_DIR, 'prediction', 'Management', 'Commands', 'label_encoders.pkl')
-
+model_path = os.path.join(BASE_DIR, 'prediction', 'Management', 'fertilizer_linear_model.pkl')
+encoders_path = os.path.join(BASE_DIR, 'prediction', 'Management', 'label_encoders.pkl')
+scaler = joblib.load(os.path.join(BASE_DIR, 'prediction', 'Management', 'scaler.pkl'))
 
 model = joblib.load(model_path)
 label_encoders = joblib.load(encoders_path)
@@ -54,30 +55,22 @@ def generate_random_tips():
 def predict_fertilizer(request):
     """Predict fertilizer and generate recommendations dynamically."""
     if request.method == 'POST':
+        data=json.loads(request.body)
+        print("data=",data)
         try:
             
-            data = json.loads(request.body)
-            soil_type = data['soilType']
-            crop_type = data['cropType']
-            crop_age = int(data['cropAge'])
-            npk_ratio = data['npkRatio']
-            fertilizer_used = data['fertilizerUsed']
-            temperature = float(data['temperature'])
-            humidity = float(data['humidity'])
-
-            soil_type_encoded = label_encoders['Soil Type'].transform([soil_type])[0]
-            crop_type_encoded = label_encoders['Crop Type'].transform([crop_type])[0]
-
-            temp_humidity = temperature * humidity
-            feature_vector = [[temperature, humidity, 0, soil_type_encoded, crop_type_encoded, temp_humidity, 0]]
-
-            fertilizer_encoded = model.predict(feature_vector)[0]
-            fertilizer_name = label_encoders['Fertilizer Name'].inverse_transform([fertilizer_encoded])[0]
+            # data = json.loads(request.body)
+            
+            
+            # print("data=",data,"\nSoil type=",soil_type,"\ncrop_type=",crop_type,"\ncrop_age=",crop_age,"\nnpk_ratio=",npk_ratio,"\nfertilizer_used=",fertilizer_used,"\ntemperature=",temperature,"\nhumididty=",humidity)
+            fertilizer_encoded =p(data)
+            print("predicted=",fertilizer_encoded)
+            # fertilizer_name = label_encoders['Fertilizer Name'].inverse_transform([fertilizer_encoded])[0]
 
             tips = generate_random_tips()
 
             return JsonResponse({
-                'fertilizer': fertilizer_name,
+                'fertilizer': fertilizer_encoded,
                 'recommendation': tips
             }, status=200)
 
@@ -85,3 +78,30 @@ def predict_fertilizer(request):
             return JsonResponse({'error': str(e)}, status=400)
 
     return JsonResponse({'message': 'Invalid request method'}, status=405)
+
+
+def p(input_data):
+    temperature = float(input_data['temperature'])
+    humidity = float(input_data['humidity'])
+    moisture = float(input_data.get('moisture', 0))  # if moisture not passed, default 0
+    soil_type = label_encoders['Soil Type'].transform([input_data['soilType']])[0]
+    crop_type = label_encoders['Crop Type'].transform([input_data['cropType']])[0]
+
+    # Scale features using pre-trained scaler
+    scaled_features = scaler.transform([[temperature, humidity, moisture]])[0]
+    temperature, humidity, moisture = scaled_features
+
+    # Interaction features
+    temp_humidity = temperature * humidity
+    moisture_soil_type = moisture * soil_type
+
+    feature_vector = [[temperature, humidity, moisture, soil_type, crop_type, temp_humidity, moisture_soil_type]]
+
+    # Predict NPK
+    npk_pred = model.predict(feature_vector)[0]
+
+    return {
+        'Nitrogen': int(round(npk_pred[0])),
+        'Phosphorous': int(round(npk_pred[1])),
+        'Potassium': int(round(npk_pred[2]))
+    }
